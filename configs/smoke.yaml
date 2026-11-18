@@ -1,0 +1,27 @@
+# Tiny end-to-end run to check the pipeline works (minutes on a CPU).
+# First create the toy data:  python scripts/make_toy_data.py
+# Then:                       python scripts/train.py --config configs/smoke.yaml
+# The toy data is trivially separable - the scores mean nothing.
+
+data:
+  path: data/toy/toy.csv
+  normalize: transcript
+  min_words: 5
+  val_size: 0.2
+  test_size: 0.2
+  holdout_col: generator
+  holdout_values: [toy-gen-c]
+
+model:
+  name: google/bert_uncased_L-2_H-128_A-2   # ~4M params, downloads in seconds
+  max_len: 128
+
+train:
+  output_dir: runs/smoke
+  epochs: 2
+  lr: 1.0e-4
+  batch_size: 8
+
+eval:
+  target_fpr: 0.05
+  breakdown_by: [generator, domain]

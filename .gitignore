@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# API keys - never commit
+.env
+
+# training outputs and checkpoints
+runs/
+
+# datasets (keep READMEs)
+data/*
+!data/README.md

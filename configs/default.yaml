@@ -1,0 +1,42 @@
+# Default training configuration.
+# Any value can be overridden from the command line, e.g.
+#   python scripts/train.py --set train.lr=3e-5 --set model.name=microsoft/deberta-v3-base
+
+data:
+  path: data/processed/dataset.csv
+  text_col: text
+  label_col: label          # 0 = human, 1 = AI
+  group_col: group          # rows sharing a group never cross train/val/test
+  split_col: split          # train/val/test per row, written once by make_splits.py.
+                            # Blank = train. If the column is absent, splits are
+                            # assigned randomly for that run only (not stable across rounds).
+  normalize: transcript     # lowercase + strip caption tags/punctuation (detector/text.py);
+                            # applied identically at training and prediction time
+  min_words: 150            # matches the extension's "Insufficient data" gate; counted after normalization
+  val_size: 0.1             # fraction of GROUPS, not rows (used only without a split column)
+  test_size: 0.1
+  # Optional: keep some generators completely out of training and report
+  # how well the model catches them. Rows whose `holdout_col` value is in
+  # `holdout_values` form a separate "unseen" test set.
+  holdout_col: generator
+  holdout_values: []        # e.g. ["claude-sonnet-5", "llama-4"]
+
+model:
+  name: answerdotai/ModernBERT-base   # alt: microsoft/deberta-v3-base
+  max_len: 512
+
+train:
+  output_dir: runs/default
+  epochs: 3
+  lr: 2.0e-5
+  batch_size: 16
+  grad_accum: 1             # raise if you hit GPU out-of-memory with a smaller batch
+  warmup_ratio: 0.1
+  weight_decay: 0.01
+  class_weighting: true     # counter class imbalance in the loss
+  early_stopping_patience: 1
+  seed: 42
+
+eval:
+  target_fpr: 0.01          # threshold is chosen so ~1% of humans get flagged
+  breakdown_by: [generator, domain, format]   # per-value tables for columns that exist
