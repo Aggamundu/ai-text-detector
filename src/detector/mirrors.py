@@ -79,7 +79,15 @@ SPOKEN_ONLY = ("Write only the words that are spoken aloud in the video. Do not 
                "scene or camera directions, sound or music cues, timestamps, speaker labels, or anything "
                "besides the spoken words.")
 
-STRATEGIES = ("title", "continue")
+STRATEGIES = ("title", "continue", "casual")
+DEFAULT_STRATEGIES = ("title", "continue")
+
+# "casual": like "title", but asks for loose, spoken delivery. Real AI scripts are
+# sometimes requested this way ("make it sound natural"), and it gives the
+# classifier REAL AI text with fillers, instead of only synthetic filler insertion.
+CASUAL_DELIVERY = ("Write it the way the host would actually talk off the cuff, not like a polished script: "
+                   "natural spoken rhythm, run-on sentences, small self-corrections, and the occasional "
+                   "filler like \"um\", \"uh\", \"you know\" or \"like\" where a real person would use one.")
 
 # Human chunks from the middle of a video have no intro or sign-off. If every
 # AI mirror were a complete script, the classifier could learn
@@ -147,14 +155,15 @@ def _part(position: str) -> tuple[str, str]:
 
 
 def script_from_title_messages(transcript: str, title: str, domain, n_words: int,
-                               position: str = "full", fmt=None) -> list[dict]:
+                               position: str = "full", fmt=None, casual: bool = False) -> list[dict]:
     """Step 2 of the double prompt. Includes step 1's exchange as chat history."""
     noun, part = _part(position)
+    delivery = f" {CASUAL_DELIVERY}" if casual else ""
     return title_messages(transcript) + [
         {"role": "assistant", "content": title},
         {"role": "user", "content":
          f"Write {noun} for {style_for(domain, fmt)}, titled \"{title}\". "
-         f"Make it around {n_words} words long.{part} {SPOKEN_ONLY}"},
+         f"Make it around {n_words} words long.{part}{delivery} {SPOKEN_ONLY}"},
     ]
 
 

@@ -43,7 +43,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from detector.generators import Refused, load_dotenv, make_generator
-from detector.mirrors import (DOMAINS, FORMATS, STRATEGIES, clean_script, clean_title, continue_messages, max_new_tokens_for,
+from detector.mirrors import (DEFAULT_STRATEGIES, DOMAINS, FORMATS, STRATEGIES, clean_script, clean_title, continue_messages, max_new_tokens_for,
                               script_from_title_messages, target_words, title_messages)
 from detector.text import chunk_position
 
@@ -52,11 +52,12 @@ def make_mirror(gen, text, domain, strategy, temperature, word_cap, position="fu
     """Run one mirror prompt. Returns (script or None, reason, title or None)."""
     n_words = target_words(text, cap=word_cap)
     title = None
-    if strategy == "title":
+    if strategy in ("title", "casual"):
         title = clean_title(gen.chat(title_messages(text), 40, 0.7))
         if not title:
             return None, "no_title", None
-        messages = script_from_title_messages(text, title, domain, n_words, position, fmt)
+        messages = script_from_title_messages(text, title, domain, n_words, position, fmt,
+                                              casual=strategy == "casual")
     else:
         messages = continue_messages(text, domain, n_words, position=position, fmt=fmt)
     raw = gen.chat(messages, max_new_tokens_for(n_words), temperature)
@@ -117,7 +118,7 @@ def main():
                     help="local HF model id, or anthropic:/openai:/gemini:<model> (repeatable)")
     ap.add_argument("--assign", choices=["rotate", "all"], default="rotate",
                     help="rotate: one generator per text; all: every generator mirrors every text")
-    ap.add_argument("--strategies", nargs="+", choices=STRATEGIES, default=list(STRATEGIES),
+    ap.add_argument("--strategies", nargs="+", choices=STRATEGIES, default=list(DEFAULT_STRATEGIES),
                     help="prompt strategies, picked at random per text")
     ap.add_argument("--temperatures", type=float, nargs="+", default=[0.7, 0.9, 1.1],
                     help="sampling temperatures (ignored by API models that reject temperature)")

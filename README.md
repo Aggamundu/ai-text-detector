@@ -127,9 +127,38 @@ not, so every text (human or AI, in training and prediction) goes through `norma
 This is controlled by `data.normalize: transcript`, saved in `detector.json`, and applied automatically by
 `Detector`.
 
-**Any client (such as the Chrome extension) must apply exactly the same steps** before scoring text, or
-its inputs won't look like the training data. Keep a port of `normalize_transcript()` in sync with
-`tests/test_text.py` as the reference cases.
+The API server (below) normalizes server-side, so the Chrome extension sends the raw caption text.
+Only a client that scores text itself (for example an in-browser model) must port `normalize_transcript()`
+exactly, using `tests/test_text.py` as the reference cases.
+
+## Serving the Chrome extension
+
+```bash
+pip install -e ".[serve]"
+python scripts/serve.py --model runs/round3/model          # http://127.0.0.1:8000/docs
+```
+
+`POST /score` with `{"text": "<transcript>", "video_id": "optional"}` returns:
+
+```json
+{"video_id": "abc", "verdict": "human", "score": 0.0003, "threshold": 0.0104, "n_words": 7927,
+ "model": "round3", "chunks": [{"index": 0, "start": 0, "end": 350, "words": 350, "score": 0.0001, "in_verdict": true}, ...]}
+```
+
+`start`/`end` are word positions in `text.split()`, so the client can map each chunk back to the transcript.
+The extension (`youtube_transcript_ai_detector`) calls this through its Cloudflare Worker, which sets
+`DETECTOR_URL` to this server and sends `X-API-Key`.
+
+- The transcript is cut into ~350-word chunks like the training data, and every chunk is scored, so the
+  extension can highlight sections.
+- `verdict` is `"ai"` when `score` (the mean of up to 3 evenly spaced chunks, the rule the threshold is
+  calibrated with) reaches `threshold`. `"too_short"` under 150 words.
+- The threshold comes from `detector.json`; set it on the 30k calibration humans with
+  `scripts/calibrate_threshold.py --level video --write`.
+- CORS allows `chrome-extension://` origins only (add more with `DETECTOR_ALLOWED_ORIGINS`). Set
+  `DETECTOR_API_KEY` in `.env` to require an `X-API-Key` header before exposing the server publicly, and
+  put it behind HTTPS.
+- Identical transcripts are cached in memory. `GET /health` reports the model and threshold.
 
 ## Reading the results
 
@@ -149,6 +178,7 @@ src/detector/
   model.py          model loading, class-weighted Trainer
   metrics.py        AUROC, TPR at a fixed FPR, per-generator/domain breakdowns
   inference.py      Detector class: scores long texts in overlapping windows
+  server.py         FastAPI app for the Chrome extension (run with scripts/serve.py)
 scripts/            train, evaluate, predict, mine_hard_negatives, generate_mirrors, merge_data, make_toy_data
 tests/              unit tests for data splitting, metrics and config (no model downloads)
 data/               datasets (git-ignored; see data/README.md)

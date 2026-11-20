@@ -10,7 +10,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 pytest.importorskip("huggingface_hub")   # fetch script imports it at module level
 
 from assign_new_splits import split_for  # noqa: E402
-from fetch_youtube_commons import filler_rate  # noqa: E402
+from fetch_youtube_commons import filler_rate, latest_date  # noqa: E402
+
+
+def test_latest_date_handles_slash_formats_conservatively():
+    assert latest_date("2021-03-04") == "2021-03-04"
+    assert latest_date("2021-03-04T10:00:00") == "2021-03-04"
+    assert latest_date("08/12/2022") == "2022-12-08"     # 12 Aug or 8 Dec -> assume the later
+    assert latest_date("11/11/2022") == "2022-11-11"     # past the cutoff, though '11/..' < '2022-..' as text
+    assert latest_date("25/01/2020") == "2020-01-25"     # only day-first is valid
+    assert latest_date("garbage") is None and latest_date(None) is None
 
 
 def test_filler_rate_counts_um_uh_variants_per_thousand_words():

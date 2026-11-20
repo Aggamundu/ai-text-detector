@@ -59,6 +59,25 @@ WS_RE = re.compile(r"\s+")
 FILLER_RE = re.compile(r"\b(?:u+m+|u+h+|e+rm+|uhm+)\b", re.I)   # um, umm, uh, uhh, erm, uhm
 
 
+ISO_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})")
+SLASH_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
+
+
+def latest_date(s) -> str | None:
+    """The date as YYYY-MM-DD, or None if unreadable. Most rows are ISO, but some
+    are 'MM/DD/YYYY' or 'DD/MM/YYYY' (ambiguous); for those the LATER of the two
+    readings is returned, so a cutoff check is never fooled by the format.
+    (The parquet's string filter lets every slash date through: '11/11/2022' < '2022-06-01'.)"""
+    s = str(s or "").strip()
+    if m := ISO_RE.match(s):
+        return "-".join(m.groups())
+    if m := SLASH_RE.match(s):
+        a, b, y = int(m[1]), int(m[2]), m[3]
+        readings = [f"{y}-{mo:02d}-{d:02d}" for mo, d in ((a, b), (b, a)) if 1 <= mo <= 12 and 1 <= d <= 31]
+        return max(readings) if readings else None
+    return None
+
+
 def filler_rate(text: str) -> float:
     """Fillers ("um", "uh", ...) per 1,000 words."""
     words = len(text.split())
@@ -90,6 +109,8 @@ def main():
     ap.add_argument("--min-words", type=int, default=50)
     ap.add_argument("--max-words", type=int, default=5000, help="drop very long transcripts (lectures, streams)")
     ap.add_argument("--max-files", type=int, default=60, help="give up after scanning this many parquet files")
+    ap.add_argument("--max-per-file", type=int,
+                    help="take at most this many videos from one parquet file (spreads the sample out)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--exclude", nargs="+", default=[],
                     help="existing dataset CSVs: skip their videos and every channel in their val/test splits")
@@ -138,7 +159,11 @@ def main():
                 continue
             if r.video_id in seen_ids or per_channel[r.channel_id] >= args.per_channel:
                 continue
-            if title_re and not title_re.search(r.title or ""):
+            date = latest_date(r.date)
+            if date is None or date >= args.before:
+                skipped["date"] += 1
+                continue
+            if title_re and not title_re.search(r.title if isinstance(r.title, str) else ""):
                 continue
             text = clean(r.text)
             wc = len(text.split())
@@ -152,9 +177,9 @@ def main():
             per_channel[r.channel_id] += 1
             rows.append({"text": text, "label": 0, "group": r.channel_id, "generator": "human",
                          "video_id": r.video_id, "title": r.title, "channel": r.channel,
-                         "date": r.date, "word_count": wc, "filler_rate": round(fr, 2)})
+                         "date": date, "word_count": wc, "filler_rate": round(fr, 2)})
             added += 1
-            if len(rows) >= args.target:
+            if len(rows) >= args.target or (args.max_per_file and added >= args.max_per_file):
                 break
 
         print(f"[{n}] {path.rsplit('/', 1)[-1]}: {len(idx)} matches, kept {added} "
@@ -176,7 +201,8 @@ def main():
           f"min {out['word_count'].min()}, max {out['word_count'].max()}")
     if skipped:
         print(f"  skipped:    {skipped['already_used']} already-used videos, "
-              f"{skipped['excluded_channel']} from excluded channels, {skipped['fillers']} too many fillers")
+              f"{skipped['excluded_channel']} from excluded channels, {skipped['fillers']} too many fillers, "
+              f"{skipped['date']} after the cutoff or with an unreadable date")
     if len(out) < args.target:
         print(f"  NOTE: only reached {len(out)}/{args.target}; raise --max-files or --per-channel.")
 

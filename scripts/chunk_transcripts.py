@@ -60,8 +60,8 @@ def main():
     words = out["text"].str.split().str.len()
     print(f"{len(df)} videos -> {len(out)} chunks (skipped {skipped} empty)")
     print(f"chunk words: median {int(words.median())}, min {words.min()}, max {words.max()}")
-    print(f"chunks per video: median {int(out.groupby('group').size().median())}, "
-          f"max {out.groupby('group').size().max()}")
+    per = out.groupby("video_id" if "video_id" in out.columns else "group").size()
+    print(f"chunks per video: median {int(per.median())}, max {per.max()}")
     print(f"Wrote {args.out}")
 
 

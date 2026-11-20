@@ -8,6 +8,13 @@ BODY = ("the empire grew larger every single year until it could not hold its ow
         "half had splintered into kingdoms ruled by the very generals once hired to defend it")
 
 
+def test_casual_prompt_only_when_asked():
+    plain = script_from_title_messages(BODY, "Rome", "Education", 300)[-1]["content"]
+    casual = script_from_title_messages(BODY, "Rome", "Education", 300, casual=True)[-1]["content"]
+    assert "off the cuff" not in plain and "off the cuff" in casual
+    assert casual.endswith(plain.split("long.")[-1])      # SPOKEN_ONLY still closes the prompt
+
+
 def test_style_lookup():
     assert "storytelling" in style_for("Education", "narration")
     assert style_for("Education").startswith("an educational YouTube video, such as")
