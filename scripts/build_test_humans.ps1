@@ -5,7 +5,8 @@ $ErrorActionPreference = "Stop"
 $env:PYTHONIOENCODING = "utf-8"
 $env:PYTHONUNBUFFERED = "1"
 $py = ".\.venv\Scripts\python.exe"
-$names = "test_general", "test_scripted", "test_narrated", "test_general_2", "test_scripted_2", "test_narrated_2"
+$names = "test_general", "test_scripted", "test_narrated", "test_general_2", "test_scripted_2", "test_narrated_2",
+         "test_general_3", "test_scripted_3", "test_narrated_3"      # _3 = fetch_test_humans_30k.ps1
 
 foreach ($n in $names) {
     if (-not (Test-Path "data\raw\$n.csv")) { Write-Host "missing data\raw\$n.csv - skipping"; continue }
@@ -22,18 +23,21 @@ parts = []
 for n in '$($names -join ",")'.split(','):
     p = rf'data\processed\{n}_chunks.csv'
     if os.path.exists(p):
-        d = pd.read_csv(p); d['pool'] = n.replace('test_', '').replace('_2', ''); parts.append(d)
+        d = pd.read_csv(p); d['pool'] = n.replace('test_', '').replace('_2', '').replace('_3', ''); parts.append(d)
 t = pd.concat(parts, ignore_index=True)
 music = t['domain'].eq('Music')
 t = t[~music & t['label'].eq(0)].drop_duplicates('text')
 # the round-3 mining fetch ran alongside this one. Only the SELECTED mined chunks (and their
 # mirrors) reach training, so a channel among those must leave the test set. Unselected pool
 # channels never touch training; future mining rounds must exclude these test files instead.
-sel = r'data\hard_negatives\round3_selected.csv'
-trained = set(pd.read_csv(sel, usecols=['group'])['group'].astype(str)) if os.path.exists(sel) else set()
+# Same for round 4: its hard negatives were picked before test_narrated_3 finished downloading.
+trained = set()
+for sel in (r'data\hard_negatives\round3_selected.csv', r'data\hard_negatives\round4_hard_humans.csv'):
+    if os.path.exists(sel):
+        trained |= set(pd.read_csv(sel, usecols=['group'])['group'].astype(str))
 overlap = t['group'].astype(str).isin(trained)
 t = t[~overlap]
-print(f'dropped {int(overlap.sum())} chunks from channels used in round-3 training')
+print(f'dropped {int(overlap.sum())} chunks from channels used in round-3/4 training')
 t['fillers'] = t['text'].astype(str).str.lower().str.contains(r'\b(?:u+m+|u+h+|e+rm+|uhm+)\b').map({True: 'has um/uh', False: 'no um/uh'})
 # half the CHANNELS set the threshold (calib), the other half is the untouched final test
 import hashlib

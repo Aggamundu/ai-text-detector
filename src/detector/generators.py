@@ -123,8 +123,17 @@ class AnthropicGenerator(_UsageMixin):
             self._extra = {"output_config": {"effort": "low"}}
 
     def chat(self, messages, max_tokens, temperature) -> str:
-        resp = self._client.messages.create(model=self.name, max_tokens=max_tokens + 1024,
-                                            messages=messages, **self._extra)
+        import anthropic
+        try:
+            resp = self._client.messages.create(model=self.name, max_tokens=max_tokens + 1024,
+                                                messages=messages, **self._extra)
+        except anthropic.BadRequestError as e:
+            # older models (e.g. Haiku 4.5) reject `effort`; drop it once and remember
+            if "effort" not in str(e).lower() or "output_config" not in self._extra:
+                raise
+            self._extra = {k: v for k, v in self._extra.items() if k != "output_config"}
+            resp = self._client.messages.create(model=self.name, max_tokens=max_tokens + 1024,
+                                                messages=messages, **self._extra)
         self._add_usage(resp.usage.input_tokens, resp.usage.output_tokens)
         if resp.stop_reason == "refusal":
             raise Refused(getattr(resp.stop_details, "category", None))
@@ -153,9 +162,11 @@ class OpenAIGenerator(_UsageMixin):
             # Snapshot the settings: other threads may switch them mid-request, and the
             # retry decision must be about what THIS request sent.
             effort, send_temp = self.effort, self.sends_temperature
-            kw = {"model": self.name, "messages": messages, "reasoning_effort": effort,
+            kw = {"model": self.name, "messages": messages,
                   # reasoning tokens count against max_completion_tokens
-                  "max_completion_tokens": max_tokens + (0 if effort == "none" else 2048)}
+                  "max_completion_tokens": max_tokens + (0 if effort in ("none", None) else 2048)}
+            if effort is not None:
+                kw["reasoning_effort"] = effort
             if send_temp:
                 kw["temperature"] = temperature
             try:
@@ -163,7 +174,9 @@ class OpenAIGenerator(_UsageMixin):
                 break
             except self._openai.BadRequestError as e:
                 msg = str(e).lower()
-                if effort == "none" and "reasoning" in msg:
+                if effort is not None and "unrecognized request argument" in msg and "reasoning_effort" in msg:
+                    self.effort = None           # non-reasoning model (gpt-4o, gpt-4.1): no reasoning parameter
+                elif effort == "none" and "reasoning" in msg:
                     self.effort, self.sends_temperature = "low", False
                 elif send_temp and "temperature" in msg:
                     self.sends_temperature = False
@@ -194,14 +207,25 @@ class GeminiGenerator(_UsageMixin):
         self._types = types
         self.name = model
         self._client = genai.Client()
+        self._thinking = True        # switched off for models without thinking levels (e.g. Gemma)
 
     def chat(self, messages, max_tokens, temperature) -> str:
+        from google.genai import errors
         t = self._types
-        resp = self._client.models.generate_content(
-            model=self.name, contents=to_gemini_contents(messages),
-            config=t.GenerateContentConfig(
-                max_output_tokens=max_tokens + 2048,   # thinking tokens count against this
-                thinking_config=t.ThinkingConfig(thinking_level="LOW")))
+        for _ in range(2):
+            thinking = self._thinking
+            cfg = {"max_output_tokens": max_tokens + (2048 if thinking else 0)}   # thinking tokens count against this
+            if thinking:
+                cfg["thinking_config"] = t.ThinkingConfig(thinking_level="LOW")
+            try:
+                resp = self._client.models.generate_content(
+                    model=self.name, contents=to_gemini_contents(messages), config=t.GenerateContentConfig(**cfg))
+                break
+            except errors.ClientError as e:
+                if thinking and "thinking level is not supported" in str(e).lower():
+                    self._thinking = False
+                    continue
+                raise
         um = resp.usage_metadata
         if um is not None:
             self._add_usage(um.prompt_token_count,

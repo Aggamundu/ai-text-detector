@@ -6,11 +6,12 @@ The extension reads the transcript from the YouTube page and POSTs it to /score.
 The server splits it into ~350-word chunks exactly like the training data, scores
 every chunk, and gives one verdict for the whole video.
 
-Verdict rule (must match how the threshold was calibrated, see
-scripts/calibrate_threshold.py --level video): the video score is the MEAN of up to
-`verdict_chunks` evenly spaced chunks (3, like the 30k calibration set). All chunk
-scores are still returned so the extension can highlight sections. Changing
-`verdict_chunks` means recalibrating the threshold.
+Verdict rule: the video score is the MEAN of all chunk scores, so the headline always
+reflects every section the extension lists. The threshold was checked under this rule on
+the 12,292 human videos of the 30k set, every section scored (2026-11-20): the clean
+calibration threshold was 0.368, the same as with the 3-section rule; 0.5 flags 1 video.
+`verdict_chunks=k` instead averages k evenly spaced chunks (the older rule); changing the
+rule means re-checking the threshold.
 
 Settings (environment variables, or arguments to create_app):
   DETECTOR_MODEL            model dir (default runs/round3/model)
@@ -62,9 +63,10 @@ class ScoreResponse(BaseModel):
     model: str
 
 
-def verdict_indices(n: int, k: int) -> list[int]:
-    """Evenly spaced chunk positions, the same rule chunk_words(max_chunks=k) uses for the eval sets."""
-    if n <= k:
+def verdict_indices(n: int, k: int | None) -> list[int]:
+    """Chunks that count toward the video score: all of them (k=None), or k evenly spaced ones
+    (the same rule chunk_words(max_chunks=k) uses for the eval sets)."""
+    if k is None or n <= k:
         return list(range(n))
     if k == 1:
         return [0]
@@ -72,7 +74,7 @@ def verdict_indices(n: int, k: int) -> list[int]:
 
 
 def create_app(detector=None, model_dir: str | None = None, api_key: str | None = None,
-               verdict_chunks: int = 3, cache_size: int = 512, allowed_origins: list[str] | None = None) -> FastAPI:
+               verdict_chunks: int | None = None, cache_size: int = 512, allowed_origins: list[str] | None = None) -> FastAPI:
     """`detector` is anything with .score_many(list[str]) -> list[float] and .threshold
     (tests pass a fake); otherwise a Detector is loaded from model_dir / $DETECTOR_MODEL."""
     model_dir = model_dir or os.environ.get("DETECTOR_MODEL", "runs/round3/model")

@@ -151,8 +151,9 @@ The extension (`youtube_transcript_ai_detector`) calls this through its Cloudfla
 
 - The transcript is cut into ~350-word chunks like the training data, and every chunk is scored, so the
   extension can highlight sections.
-- `verdict` is `"ai"` when `score` (the mean of up to 3 evenly spaced chunks, the rule the threshold is
-  calibrated with) reaches `threshold`. `"too_short"` under 150 words.
+- `verdict` is `"ai"` when `score` (the mean of **all** chunk scores) reaches `threshold`. `"too_short"`
+  under 150 words. The threshold was checked under this rule with every section of the 12,292 human
+  videos scored.
 - The threshold comes from `detector.json`; set it on the 30k calibration humans with
   `scripts/calibrate_threshold.py --level video --write`.
 - CORS allows `chrome-extension://` origins only (add more with `DETECTOR_ALLOWED_ORIGINS`). Set

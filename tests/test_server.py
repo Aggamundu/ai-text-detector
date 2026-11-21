@@ -43,12 +43,23 @@ def test_human_and_ai_verdicts():
     assert abs(r["score"] - 0.9) < 1e-9
 
 
-def test_verdict_uses_three_evenly_spaced_chunks():
+def test_verdict_uses_all_chunks_by_default():
+    assert verdict_indices(10, None) == list(range(10))
     assert verdict_indices(2, 3) == [0, 1]
     assert verdict_indices(10, 3) == [0, 4, 9]          # same rounding as chunk_words(max_chunks=3)
     c, _ = client()
     r = c.post("/score", json={"text": words(3500)}).json()          # 10 chunks
-    assert len(r["chunks"]) == 10 and sum(ch["in_verdict"] for ch in r["chunks"]) == 3
+    assert len(r["chunks"]) == 10 and all(ch["in_verdict"] for ch in r["chunks"])
+    c3, _ = client(verdict_chunks=3)
+    r = c3.post("/score", json={"text": words(3500)}).json()
+    assert sum(ch["in_verdict"] for ch in r["chunks"]) == 3
+
+
+def test_headline_is_mean_of_every_section():
+    c, _ = client()
+    text = " ".join([words(350), words(350, "robot"), words(350), words(350)])   # 1 of 4 sections AI-like
+    r = c.post("/score", json={"text": text}).json()
+    assert abs(r["score"] - (0.9 + 3 * 0.01) / 4) < 1e-9
 
 
 def test_chunk_word_ranges_cover_the_text():

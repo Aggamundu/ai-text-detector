@@ -27,6 +27,12 @@ environment or a git-ignored .env file in the project root.
 Progress is saved to --out every --save-every mirrors. Re-running the same
 command resumes: (generator, source row) pairs already in --out are skipped.
 
+--batch sends API requests through each provider's batch API (about half
+price; replies within 24 hours, usually much sooner). The run waits and polls
+every --poll-seconds; batch ids and replies are kept in --batch-dir (default:
+<out>.batch/), so an interrupted run resumes with the same command without
+re-sending or re-paying. See src/detector/batch.py. Test with --limit first.
+
 The input should have a `domain` column so the prompt asks for the right kind
 of video. Output: the human rows (label 0) plus the mirrors (label 1),
 sharing `group` and `split`, ready for merge_data.py.
@@ -42,7 +48,8 @@ from pathlib import Path
 import pandas as pd
 from tqdm import tqdm
 
-from detector.generators import Refused, load_dotenv, make_generator
+from detector.batch import BATCH_PROVIDERS, BatchGenerator, BatchRunner, set_task
+from detector.generators import Refused, load_dotenv, make_generator, parse_spec
 from detector.mirrors import (DEFAULT_STRATEGIES, DOMAINS, FORMATS, STRATEGIES, clean_script, clean_title, continue_messages, max_new_tokens_for,
                               script_from_title_messages, target_words, title_messages)
 from detector.text import chunk_position
@@ -110,6 +117,56 @@ def save(human, rows, path):
     tmp.replace(path)
 
 
+PROBE = [{"role": "user", "content": "Reply with the single word OK."}]
+
+
+def run_batch(args, src, jobs, done, rows, human, out_path, stats, lock):
+    """--batch: every generator's rows run at once; requests go out as provider batches."""
+    runner = BatchRunner(poll_seconds=args.poll_seconds)
+    state_dir = Path(args.batch_dir or str(out_path) + ".batch")
+    tasks, gens, since_save = [], [], [0]
+    for spec, idxs in jobs.items():
+        provider, _ = parse_spec(spec)
+        if provider not in BATCH_PROVIDERS:
+            raise SystemExit(f"--batch needs API generators ({', '.join(BATCH_PROVIDERS)}); got {spec}")
+        sync = make_generator(spec)
+        todo = [i for i in idxs if (sync.name, int(i)) not in done]
+        print(f"{spec}: {len(todo)} texts to mirror ({len(idxs) - len(todo)} already done)")
+        if not todo:
+            continue
+        try:   # one tiny direct call settles which parameters this model accepts (and checks key/credit)
+            sync.chat(PROBE, 16, 0.7)
+        except Exception as e:
+            print(f"WARNING {spec}: test call failed ({type(e).__name__}: {str(e)[:300]}). Out of credit? "
+                  f"Skipping this generator; the others continue. Re-run the same command after topping up.")
+            continue
+        bg = BatchGenerator.from_generator(sync, provider, runner, state_dir)
+        gens.append((spec, bg))
+        for i in todo:
+            def task(i=int(i), bg=bg, spec=spec, r=src.loc[i].to_dict()):
+                set_task(f"{spec}|{i}")
+                row, s = mirror_one(bg, r, i, args, stable_seed(args.seed, spec, i))
+                with lock:
+                    stats.update(s)
+                    if row:
+                        rows.append(row)
+                        since_save[0] += 1
+                        if since_save[0] >= args.save_every:
+                            save(human, rows, out_path)
+                            since_save[0] = 0
+            tasks.append(task)
+    print(f"batch mode: {len(tasks)} texts; state in {state_dir}")
+    try:
+        runner.run(tasks)
+    finally:   # whatever happens (error, Ctrl+C), keep every mirror made so far
+        with lock:
+            save(human, rows, out_path)
+    for spec, bg in gens:
+        made = sum(1 for r in rows if r["generator"] == bg.name)
+        print(f"{spec}: {made} mirrors total, {bg.submitted} requests sent this run, "
+              f"batch token usage (billed at the batch rate): {dict(getattr(bg, 'usage', {}))}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--input", required=True, help="CSV of human transcripts (text, group, domain, split)")
@@ -131,6 +188,9 @@ def main():
                     help="stop a generator after this many texts in a row fail with API errors "
                          "(e.g. out of credit); re-run the same command later to resume")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--batch", action="store_true", help="use the providers' batch APIs (about half price)")
+    ap.add_argument("--batch-dir", help="where batch ids and replies are kept (default: <out>.batch)")
+    ap.add_argument("--poll-seconds", type=float, default=60, help="batch status check interval")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
@@ -177,6 +237,9 @@ def main():
         print(f"Resuming: {len(rows)} mirrors already in {args.out}")
 
     stats, lock = Counter(), threading.Lock()
+    if args.batch:
+        run_batch(args, src, jobs, done, rows, human, out_path, stats, lock)
+        jobs = {}
     since_save = 0
     for spec, idxs in jobs.items():
         if not idxs:
