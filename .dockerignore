@@ -2,10 +2,10 @@
 *
 !src/
 !scripts/serve.py
-!runs/round3/model/config.json
-!runs/round3/model/model.safetensors
-!runs/round3/model/tokenizer.json
-!runs/round3/model/tokenizer_config.json
-!runs/round3/model/detector.json
+!runs/round4/model/config.json
+!runs/round4/model/model.safetensors
+!runs/round4/model/tokenizer.json
+!runs/round4/model/tokenizer_config.json
+!runs/round4/model/detector.json
 **/__pycache__
 .env

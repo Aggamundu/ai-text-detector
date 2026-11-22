@@ -1,7 +1,7 @@
 # Detector API (scripts/serve.py) for Cloudflare Containers, CPU only.
 # Built and pushed by `wrangler deploy` in youtube_transcript_ai_detector/server (see its wrangler.toml).
 # Local test:  docker build -t detector . ; docker run -p 8000:8000 detector ; then open http://127.0.0.1:8000/docs
-# To ship another model, change MODEL_DIR (and DETECTOR_VERSION in wrangler.toml).
+# To ship another model, change MODEL_DIR (plus the paths in .dockerignore and DETECTOR_VERSION in wrangler.toml).
 FROM --platform=linux/amd64 python:3.12-slim
 
 WORKDIR /app
@@ -11,7 +11,7 @@ ENV PYTHONPATH=/app/src PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 HF_HUB_OFFLINE=1 T
 RUN pip install torch --index-url https://download.pytorch.org/whl/cpu && \
     pip install "transformers>=4.56" "fastapi>=0.115" "uvicorn[standard]>=0.30" sentencepiece protobuf tqdm
 
-ARG MODEL_DIR=runs/round3/model
+ARG MODEL_DIR=runs/round4/model
 COPY ${MODEL_DIR}/config.json ${MODEL_DIR}/model.safetensors ${MODEL_DIR}/tokenizer.json \
      ${MODEL_DIR}/tokenizer_config.json ${MODEL_DIR}/detector.json /app/model/
 COPY src/ /app/src/
