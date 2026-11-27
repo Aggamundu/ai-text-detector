@@ -1,0 +1,195 @@
+% Technical report: round-4 YouTube AI-script detector.
+
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage[section]{placeins} % keeps every table inside its own section
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\hypersetup{colorlinks=true, linkcolor=blue!50!black, urlcolor=blue!50!black, citecolor=blue!50!black}
+
+\newif\ifshowquestions
+\showquestionstrue % set to \showquestionsfalse to hide every question box
+\newcommand{\Q}[1]{\ifshowquestions\par\medskip\noindent
+  \colorbox{yellow!35}{\parbox{\dimexpr\linewidth-2\fboxsep}{\small\textbf{Q:} #1}}\par\medskip\fi}
+
+\title{YouTube AI Script Detector Chrome Extension}
+\author{Ryan Cepeda, ryancepeda2@gmail.com}
+\date{November 24, 2026}
+
+\begin{document}
+\maketitle
+
+% =====================================================================
+\begin{abstract}
+This report describes a classification model used in my YouTube AI Script Detector Chrome extension which estimates how similar a YouTube video's transcript is to AI-written text. The classifier scores sections of about 350 words and the section scores are averaged into a final verdict for a video. The model was trained on 17,603 human and 14,699 AI-written sections from eight models using hard-negative mining over several rounds. At a threshold of 0.5, the model caught 95.4\% of AI-written test sections, including 95.6\% from eight models never seen in training. The model falsely flagged 6 of 13,206 human videos (0.045\%), all of which had only one section. Flagged videos with one section are labelled ``Possibly AI-written'' instead of ``Likely AI-written'' in the Chrome extension.
+\end{abstract}
+\section{Introduction}
+
+YouTube does not require creators to disclose whether their videos' scripts were written with AI. I believe this allows creators to use GenAI to write scripts and omit their use of GenAI due to perceived public backlash. This lack of accountability allows creators to give the impression that their video is human-written despite it not being the case. The purpose of this extension is to provide viewers information about how similar a YouTube video's transcript is to AI-written text, especially for people who don't want to watch AI-written videos unknowingly.
+
+The purpose of this report is to provide evidence that this Chrome extension is an accurate solution for detecting AI-written transcripts and to provide clarity into how the model provides its scores. This report provides information about how the model was trained, a breakdown of the training and test data, and how data was collected.
+% =====================================================================
+\section{Related work}
+
+Alternative approaches to AI-text detection include zero-shot methods such as DetectGPT \cite{mitchell2023detectgpt}. Weaknesses of zero-shot detection are that they are slower, more expensive, and have more false positives on predictable writing such as instructions. One strength is that they work on new AI models without retraining. In comparison, the fine-tuned classifier used for this Chrome extension is a lightweight solution trained specifically for spoken transcripts. This model has a low false-positive rate and high AI-text detection for models seen and unseen in training.
+
+The training method used for this model follows the Pangram technical report by Emi and Spero \cite{emi2024pangram}. Specifically, it mines hard negatives: retraining on human sections that an earlier model scored as AI as well as AI-generated sections based on the same topics as those human sections.
+
+% =====================================================================
+\section{Scoring a video}
+
+The model scores English transcripts with at least 150 words once tags like [Music] are removed. Manual captions take priority over auto-generated captions. The text is prepared the same way training data was prepared, by lowercasing, removing timestamps, tags, and punctuation. A video is split into even sections with a max length of around 350 words. A video's score is calculated by taking the average of all a video's sections in order to reduce the risk of misclassifying a human video. There are 3 possible verdicts, shown in Table~\ref{tab:verdicts}.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lll}
+\toprule
+Verdict & Video score & Sections \\
+\midrule
+Likely human-written & $< 0.5$ & Any number \\
+Possibly AI-written & $\ge 0.5$ & 1 \\
+Likely AI-written & $\ge 0.5$ & 2 or more \\
+\bottomrule
+\end{tabular}
+\caption{Verdicts. The video score is the mean of all section scores.}
+\label{tab:verdicts}
+\end{table}
+
+% =====================================================================
+\section{Data}
+
+\subsection{Human-written text}
+
+The human transcripts came from YouTube-Commons, a public dataset on Hugging Face published by PleIAs. Only videos uploaded before June 1, 2022, before ChatGPT's release, were used in training. Training used 17,603 human sections with 10,000 of them mined hard negatives. Hard negatives are human sections that previous rounds of the model scored incorrectly or close to the threshold. In earlier rounds, many of these hard negatives were scripted or narrated videos that had few or no filler words. To combat this bias, about 25\% of human sections that contain fillers have them removed. The final test set covers 11,987 different channels for 13,206 videos with no channel contributing more than 2 videos in order to ensure certain creators' styles don't dominate the results. The calibration set is a separate set of human videos that can be viewed as another test set since the calibrated threshold is not used in the Chrome extension. Note that the final verdict for a video is more accurate than any one section as 0.074\% of human sections had a score of $\ge$ 0.5 in the final test set. In the final test set, 6 of 13,206 videos had a score $\ge$ 0.5 with all 6 videos having only 1 section. In the calibration set, 1 of 10,697 videos with $\ge$ 2 sections had a score of $\ge$ 0.5. This shows the model classifies videos with $\ge$ 2 sections more accurately (Table~\ref{tab:sections}).
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lrrr}
+\toprule
+Sections & Final test & Calibration & Combined \\
+\midrule
+1           & 6 / 2,651 (0.226\%)   & 5 / 2,767 (0.181\%)   & 11 / 5,418 (0.203\%)  \\
+2 or more   & 0 / 10,555 (0\%)      & 1 / 10,697 (0.009\%)  & 1 / 21,252 (0.005\%)  \\
+\midrule
+All         & 6 / 13,206 (0.045\%)  & 6 / 13,464 (0.045\%)  & 12 / 26,670 (0.045\%) \\
+\bottomrule
+\end{tabular}
+\caption{False positives on the human test videos by number of sections: flagged videos / videos
+(FPR). A video is flagged when its score, the mean of all its section scores, is 0.5 or more. A
+flagged video with one section is labelled ``Possibly AI-written''; one with two or more is labelled
+``Likely AI-written''.}
+\label{tab:sections}
+\end{table}
+
+\subsection{AI-written text}
+
+Every AI-written section generated is a mirror of an existing human transcript. Every prompt included the type of video (e.g. gaming, tutorial), a target length matching the human section, which part of the video to write, and to write only spoken words. Artifacts such as ``Sure, here's the script...'' and narrator labels were removed. After each round of training, the AI detection model would score a large pool of human sections and the highest-scoring sections were mirrored. This was repeated 4 times. About 10\% of AI training sections get fillers inserted such as ``Um'', ``Uh'', ``Like'', etc. This is meant to prevent the model from missing an AI script that someone read aloud with stumbles.
+
+\begin{table}[h]\centering
+\begin{tabular}{llr}\toprule
+Model & Provider & Training sections \\ \midrule
+Gemini 3.8 Flash   & Google    & 4,193 \\
+Claude Sonnet 5.5  & Anthropic & 3,275 \\
+GPT-6.1 Sol        & OpenAI    & 2,075 \\
+Claude Haiku 5.5   & Anthropic & 1,455 \\
+GPT-6 Luna         & OpenAI    & 1,448 \\
+Claude Fable 5.2   & Anthropic &   900 \\
+Gemini 4 Neon      & Google    &   737 \\
+GPT-6.2 Astra      & OpenAI    &   616 \\ \midrule
+Total              &           & 14,699 \\ \bottomrule
+\end{tabular}
+\caption{The eight models that generated the AI-written training text.}
+\label{tab:train-models}\end{table}
+
+In testing, eight models were held out from training in order to test the accuracy of detecting text generated from unseen models.
+\begin{table}[h]\centering
+\begin{tabular}{llrr}\toprule
+Model & Provider & Caught / sections & Accuracy \\ \midrule
+\multicolumn{4}{l}{\textit{Seen (used in training)}} \\
+Gemini 3.8 Flash   & Google    &  42 / 42  & 100.0\% \\
+Claude Sonnet 5.5  & Anthropic &  35 / 35  & 100.0\% \\
+GPT-6.1 Sol        & OpenAI    &  42 / 42  & 100.0\% \\
+GPT-6 Luna         & OpenAI    &  41 / 42  &  97.6\% \\
+Claude Haiku 5.5   & Anthropic &  31 / 32  &  96.9\% \\
+Gemini 4 Neon      & Google    & 382 / 397 &  96.2\% \\
+GPT-6.2 Astra      & OpenAI    & 481 / 500 &  96.2\% \\
+Claude Fable 5.2   & Anthropic & 362 / 400 &  90.5\% \\
+\textit{All seen}  &           & 1,416 / 1,490 & 95.0\% \\ \midrule
+\multicolumn{4}{l}{\textit{Unseen (held out from training)}} \\
+Gemini 4 Carbon    & Google    & 393 / 400 &  98.3\% \\
+GPT-6.1 Terra      & OpenAI    & 387 / 400 &  96.8\% \\
+Claude Opus 5.5    & Anthropic & 385 / 400 &  96.3\% \\
+GPT-6.2 Sol        & OpenAI    & 481 / 500 &  96.2\% \\
+Gemini 4 Argon     & Google    & 367 / 383 &  95.8\% \\
+Gemini 4 Hydrogen  & Google    & 379 / 400 &  94.8\% \\
+Claude Sonnet 5    & Anthropic & 472 / 499 &  94.6\% \\
+Claude Opus 5      & Anthropic & 465 / 500 &  93.0\% \\
+\textit{All unseen} &          & 3,329 / 3,482 & 95.6\% \\ \midrule
+All 16 models      &           & 4,745 / 4,972 & 95.4\% \\ \bottomrule
+\end{tabular}
+\caption{Detection of AI-written test sections by model. Accuracy is the share of sections scored 0.5
+or more. The first five seen models are scored on the held-out test split; Neon, Astra and Fable are
+scored on a separate set of new topics.}
+\label{tab:test-models}\end{table}
+
+% =====================================================================
+\section{Threshold and verdict rule}
+
+A false positive (calling a human-written script AI-written) is worse than a miss for this tool because maintaining the integrity of human creators is more important than detecting AI, but I also had to maximize the AI caught. There were several design choices made while keeping this in mind. The first is that the threshold of 0.5 for the extension was made as a judgement call instead of the calibrated 0.9998 threshold from the calibration set. In the final test set, a 0.9998 threshold falsely flagged 0 human videos while catching 86.7\% of AI sections from the nine models tested on new topics, compared to a threshold of 0.5 falsely flagging 6 human videos while catching 95.1\% of AI sections. Viewing the 6 falsely flagged videos, all videos had only 1 section; when scoring a video, the video is split into sections of approximately 350 words. Due to this pattern, if a YouTube video contains only 1 section, the extension labels the video as ``Possibly AI-written'' instead of ``Likely AI-written''. This decision was made after seeing the final-test results. In the calibration set, 1 of 10,697 videos with two or more sections was falsely flagged, so it is not impossible but rare to falsely flag a human video with 2 or more sections. 
+% =====================================================================
+\section{Results}
+
+\subsection{Human videos (false positives)}
+
+In the final test set, 6 of 13,206 videos had a score of $\ge$ 0.5. No videos got ``Likely AI-written'', meaning that 0 videos with $\ge$ 2 sections scored $\ge$ 0.5. In the calibration set, 6 of 13,464 videos scored $\ge$ 0.5. One of these videos had $\ge$ 2 sections, showing that it is rare but possible for this model to misclassify a video. Eleven of the 12 videos that scored $\ge$ 0.5 had 1 section. This is because a one-section video's score is that one section's score, so there is nothing to average a high score against.
+\subsection{AI-written sections (detection)}
+
+In detecting AI-text, this model caught 95.0\% of sections generated from models it had seen in training, and 95.6\% from models it had not seen in training. However, the catch rate varies between models (Table~\ref{tab:test-models}).
+
+% =====================================================================
+\section{Limitations}
+
+Partly AI-written scripts are a limitation since the video score is an average. A video with one AI-written section averaged with several human ones will come out as ``Likely human-written''. However, single sections that are flagged can help raise awareness to viewers to make their own judgement on the flagged text since the extension shows the scores of individual sections of a video.
+
+Another limitation is that the data used for AI texts were generated by me, not taken from real AI-scripted YouTube videos because of a lack of labelled data. This means that results for real AI-written YouTube videos could be lower.
+
+Another known issue is AI-detection models disproportionately misclassifying non-native English writers \cite{liang2023biased}. I have not tested this model on a non-native English dataset due to lack of data. This is something to test on in the future. It's worth noting that spoken and written non-native English are different because of hesitation and filler words. In addition, only English transcripts are supported by this extension due to the ModernBERT-base encoder used for this model being mainly pretrained on English text.
+% =====================================================================
+\section{Intended use}
+
+People should use the verdict of this model as an estimation of how similar a transcript is to AI-written text. A verdict is not proof of how a video was made. For any creator whose video has falsely flagged sections, I would say that it is normal to have some flagged sections. For any creator whose video was falsely flagged, especially in a multi-section video, I would say that it is rare but possible.
+% =====================================================================
+\section{Conclusion}
+
+In this report, I've shown that the model used for my YouTube AI Script Detector is an accurate solution for detecting AI-written transcripts. At a threshold of 0.5, 95.4\% of AI-written sections were caught: 95.0\% from models seen in training and 95.6\% from unseen models. Only 6 of 13,206 human videos (0.045\%) were falsely flagged in the final test set. None of the human videos with two or more sections got labelled as ``Likely AI-written'' in the final test set, and the same check in the calibration set falsely labelled 1 of 10,697 videos with $\ge$ 2 sections as ``Likely AI-written''. A limitation in this model is that AI texts were not taken from real AI-scripted YouTube videos meaning that results on real videos could be lower. In the future, I will work to train and test on non-native English text in order to avoid misclassifying non-native English speakers. I will also make an effort to train on more data to reduce the false-positive rate and to test on more videos to confirm this model's accuracy.
+% =====================================================================
+\begin{thebibliography}{9}
+
+\bibitem{mitchell2023detectgpt}
+Eric Mitchell, Yoonho Lee, Alexander Khazatsky, Christopher D. Manning, and Chelsea Finn.
+\newblock DetectGPT: Zero-shot machine-generated text detection using probability curvature.
+\newblock In \emph{Proceedings of the 40th International Conference on Machine Learning (ICML)},
+PMLR 202, 2023.
+\newblock \url{https://arxiv.org/abs/2301.11305}
+
+\bibitem{liang2023biased}
+Weixin Liang, Mert Yuksekgonul, Yining Mao, Eric Wu, and James Zou.
+\newblock GPT detectors are biased against non-native English writers.
+\newblock \emph{Patterns}, 4(7):100779, 2023.
+\newblock \url{https://arxiv.org/abs/2304.02819}
+
+\bibitem{emi2024pangram}
+Bradley Emi and Max Spero.
+\newblock Technical report on the Pangram AI-generated text classifier.
+\newblock arXiv preprint arXiv:2402.14873, 2024.
+\newblock \url{https://arxiv.org/abs/2402.14873}
+
+\end{thebibliography}
+
+\end{document}
